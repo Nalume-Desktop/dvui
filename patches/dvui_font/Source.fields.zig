@@ -1,0 +1,16 @@
+/// Generation-scoped role alias; weight/style select the requested slot.
+/// Borrowed immutable bytes and variations must outlive explicit retirement.
+identity: u64 = 0,
+generation: u64 = 0,
+face_index: u32 = 0,
+variations: []const u8 = "",
+actual_weight: u16 = 0,
+actual_slant: i32 = 0,
+rendering_id: u64 = 0,
+matrix: [4]f64 = .{ 1, 0, 0, 1 },
+embolden: bool = false,
+antialias: bool = true,
+hinting: bool = true,
+autohint: bool = false,
+embedded_bitmap: bool = true,
+hint_style: i32 = 3,

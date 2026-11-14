@@ -1,0 +1,22 @@
+.{
+    .name = .zushell_dvui,
+    .fingerprint = 0x536e73e0943327cd,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .wayland = .{ .path = "../wayland" },
+        .upstream = .{
+            .url = "git+https://github.com/david-vanderson/dvui#164b69f397419b8d06e4579b9b8a86fa0b1ed071",
+            .hash = "dvui-0.6.0-dev-AQFJmVUKBAGK70x-BA-UMgh0NAyduhaNExbFdypjWuvO",
+        },
+        .xkbcommon = .{
+            .url = "git+https://codeberg.org/ifreund/zig-xkbcommon#da67d0907995aed2407bac9a9dfe863772cbe5ae",
+            .hash = "xkbcommon-0.6.0-dev-VDqIe9C3AgAY8LqhHADN7ORxotv3JAs9XDAViP9EBT5k",
+        },
+        .zgl = .{
+            .url = "git+https://github.com/ziglibs/zgl#a73479a8036ebf806759f8dd7e6d60abc631da1d",
+            .hash = "zgl-1.1.0-p_NpAD9FCgAY_XDO_EXxSGJ5-n9b3deO0V-9z9HJKYTQ",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "backends", "patches", "README.md" },
+}
