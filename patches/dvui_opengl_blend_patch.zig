@@ -1,4 +1,4 @@
-//! Native OpenGL texture blending for the pinned DVUI renderer, without changing its cache.
+//! Native texture blending and GLES-compatible target readback for pinned DVUI.
 const std = @import("std");
 const dependency_source = @import("dependency_source.zig");
 const Allocator = std.mem.Allocator;
@@ -45,6 +45,9 @@ fn patchRenderer(gpa: Allocator, source: []const u8) ![]u8 {
         const replacement = anchor ++ "\n    _ = self.texture_blends.remove(handle);";
         try replaceOne(gpa, &patched, anchor, replacement);
     }
+    // Wayland uses GLES 3: glGetTexImage is desktop-only and may silently leave
+    // the destination untouched. Read the existing framebuffer instead.
+    try replaceOne(gpa, &patched, "pub fn textureReadTarget(_: *@This(), texture: dvui.TextureTarget, pixels_out: [*]u8) !void {\n    gl.bindTexture(gl.TEXTURE_2D, @intCast(@intFromPtr(texture.ptr)));\n    gl.getTexImage(gl.TEXTURE_2D, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels_out);\n}", read_target_method);
     const result = try std.mem.concat(gpa, u8, &.{ patched, blend_method });
     gpa.free(patched);
     return result;
@@ -68,4 +71,15 @@ const blend_method =
     \\    } else try self.texture_blends.put(self.allocator, handle, blend);
     \\}
     \\
+;
+
+const read_target_method =
+    \\pub fn textureReadTarget(self: *@This(), texture: dvui.TextureTarget, pixels_out: [*]u8) !void {
+    \\    const fbo = self.framebuffers.get(@intCast(@intFromPtr(texture.ptr))) orelse return error.TextureRead;
+    \\    var previous: i32 = 0;
+    \\    gl.getIntegerv(gl.READ_FRAMEBUFFER_BINDING, &previous);
+    \\    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+    \\    defer gl.bindFramebuffer(gl.READ_FRAMEBUFFER, @intCast(previous));
+    \\    gl.readPixels(0, 0, @intCast(texture.width), @intCast(texture.height), gl.RGBA, gl.UNSIGNED_BYTE, pixels_out);
+    \\}
 ;
