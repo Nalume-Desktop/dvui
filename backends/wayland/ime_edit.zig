@@ -196,7 +196,7 @@ fn isBoundary(text: []const u8, offset: usize) bool {
     return offset <= text.len and (offset == text.len or text[offset] & 0xc0 != 0x80);
 }
 
-fn floorBoundary(text: []const u8, offset: usize) usize {
+pub fn floorBoundary(text: []const u8, offset: usize) usize {
     var result = @min(offset, text.len);
     while (!isBoundary(text, result)) result -= 1;
     return result;

@@ -171,6 +171,15 @@ pub fn targetFor(self: *const State, id: dvui.Id) ?Edit.Target {
     const registration = self.registration orelse return null;
     return if (registration.id == id) registration.target else null;
 }
+/// Retire input based on surrounding text the application has replaced.
+pub fn invalidateEntry(self: *State, gpa: Allocator, id: dvui.Id) void {
+    const registration = if (self.registration) |*entry| entry else return;
+    if (registration.id != id) return;
+    self.generation +%= 1;
+    registration.target.generation = self.generation;
+    self.freePendingState(gpa);
+    // Keep queued markers identifiable so the widget can consume them as stale.
+}
 
 pub fn markerTarget(self: *const State, event_num: u16) ?Edit.Target {
     for (self.queue.items) |queued| {

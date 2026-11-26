@@ -21,16 +21,61 @@ pub const State = struct {
         self.* = .{};
     }
 
-    pub fn textEntry(self: *State, backend: *Backend, src: std.builtin.SourceLocation, init_opts: dvui.TextEntryWidget.InitOptions, opts: dvui.Options, settings: Settings) *dvui.TextEntryWidget {
+    pub fn initEntry(self: *State, backend: *Backend, src: std.builtin.SourceLocation, init_opts: dvui.TextEntryWidget.InitOptions, opts: dvui.Options) *dvui.TextEntryWidget {
         const entry = dvui.widgetAlloc(dvui.TextEntryWidget);
         comptime {
             if (!@hasDecl(dvui.TextEntryWidget, "zushell_clipboard_empty_noop_patch")) @compileError("IME entry clipboard scope requires the DVUI empty-paste guard");
             if (!dvui.TextEntryWidget.zushell_clipboard_empty_noop_patch) @compileError("DVUI empty-paste guard is inactive");
         }
+        var widget_opts = init_opts;
+        var selection: ?Edit.Selection = null;
+        if (init_opts.password_char == null and init_opts.text == .buffer) {
+            // Keep display bytes separate from the caller's committed buffer.
+            const committed = init_opts.text.buffer;
+            const id = dvui.parentGet().extendId(src, opts.idExtra());
+            const display = self.displayText(backend, id, std.mem.sliceTo(committed, 0), committed.len, &selection);
+            const buffer = dvui.currentWindow().arena().alloc(u8, committed.len) catch @panic("out of memory");
+            @memcpy(buffer[0..display.len], display);
+            @memset(buffer[display.len..], 0);
+            widget_opts.text = .{ .buffer = buffer };
+        }
         backend.text_input.beginClipboardScope();
-        entry.init(src, init_opts, opts);
+        entry.init(src, widget_opts, opts);
         self.clipboard_requested = backend.text_input.endClipboardScope();
-        self.processEvents(backend, entry, settings);
+        if (selection) |value| setWidgetSelection(entry, value);
+        return entry;
+    }
+
+    /// Import the authoritative field value before exposing any display text.
+    fn displayText(self: *State, backend: *Backend, id: dvui.Id, committed: []const u8, limit: usize, reset_selection: *?Edit.Selection) []const u8 {
+        const editor = if (self.editor) |*value| value else return committed;
+        if (editor.target.widget_id != @backingInt(id)) return committed;
+        const snapshot = editor.snapshot();
+        if (std.mem.eql(u8, committed, snapshot.text) and editor.text.len <= limit) return editor.text;
+
+        self.advanceRevision();
+        backend.text_input.invalidateEntry(backend.gpa, id);
+        self.external_change = true;
+        const selection: Edit.Selection = .{
+            .cursor = Edit.floorBoundary(committed, snapshot.cursor),
+            .anchor = Edit.floorBoundary(committed, snapshot.anchor),
+        };
+        editor.capacity = limit;
+        editor.reset(backend.gpa, committed, selection, editor.target) catch |err| {
+            noteError(backend, err);
+            editor.deinit(backend.gpa);
+            self.editor = null;
+        };
+        reset_selection.* = selection;
+        return committed;
+    }
+
+    pub fn composing(self: *const State) bool {
+        return if (self.editor) |editor| editor.composition != null else false;
+    }
+
+    pub fn drawEntry(self: *State, backend: *Backend, entry: *dvui.TextEntryWidget, settings: Settings) void {
+        self.reconcile(backend, entry) catch |err| noteError(backend, err);
         if (self.editor) |editor| {
             if (editor.cursor_hidden) {
                 if (editor.composition) |span| {
@@ -44,7 +89,6 @@ pub const State = struct {
             } else entry.draw();
         } else entry.draw();
         self.publish(backend, entry, settings, false, true) catch |err| noteError(backend, err);
-        return entry;
     }
 
     pub fn requestPaste(self: *State, backend: *Backend, entry: *dvui.TextEntryWidget) !void {
@@ -77,7 +121,7 @@ pub const State = struct {
             // Empty native markers must never reach DVUI textTyped, even on OOM.
             for (dvui.events()) |*event| {
                 if (!entry.matchEvent(event)) continue;
-                if (isEmptyText(event) or isPaste(event) or (event.evt == .text and backend.text_input.markerTarget(event.num) != null)) event.handle(@src(), entry.data());
+                if (isEmptyText(event) or isPaste(event) or (event.evt == .text and backend.text_input.markerTarget(event.num) != null) or self.suppressEnter(entry, event)) event.handle(@src(), entry.data());
             }
             entry.processEvents();
             return;
@@ -111,6 +155,10 @@ pub const State = struct {
                 self.publish(backend, entry, settings, false, false) catch |err| noteError(backend, err);
                 continue;
             }
+            if (self.suppressEnter(entry, event)) {
+                event.handle(@src(), entry.data());
+                continue;
+            }
             if (self.editor) |editor| {
                 if (editor.composition != null and editsLocally(event)) {
                     self.cancel(backend, entry) catch |err| {
@@ -125,6 +173,11 @@ pub const State = struct {
             self.publish(backend, entry, settings, false, false) catch |err| noteError(backend, err);
         }
         self.publish(backend, entry, settings, false, false) catch |err| noteError(backend, err);
+    }
+
+    fn suppressEnter(self: *const State, entry: *const dvui.TextEntryWidget, event: *const dvui.Event) bool {
+        return !entry.init_opts.multiline and self.composing() and event.evt == .key and
+            event.evt.key.code == .enter and event.evt.key.action != .up;
     }
 
     fn prepare(self: *State, backend: *Backend, entry: *dvui.TextEntryWidget) !void {
@@ -205,7 +258,11 @@ pub const State = struct {
         const normalized = try Paste.normalize(backend.gpa, text, entry.init_opts.multiline);
         defer owned_text.wipeFree(backend.gpa, normalized);
         if (normalized.len == 0) return;
-        try self.applyBatch(backend, entry, .{ .target = token.target, .commit = normalized });
+        const selected = @max(editor.selection.cursor, editor.selection.anchor) - @min(editor.selection.cursor, editor.selection.anchor);
+        const available = capacity(entry) -| (editor.text.len - selected);
+        const end = Edit.floorBoundary(normalized, available);
+        if (end == 0 and selected == 0) return;
+        try self.applyBatch(backend, entry, .{ .target = token.target, .commit = normalized[0..end] });
         self.external_change = true;
     }
 
@@ -279,6 +336,10 @@ fn writeWidget(entry: *dvui.TextEntryWidget, text: []const u8, selection: Edit.S
         } else entry.textSet(text, false);
         if (!std.mem.eql(u8, entry.textGet(), text)) return error.InexactWidgetEdit;
     }
+    setWidgetSelection(entry, selection);
+}
+
+fn setWidgetSelection(entry: *dvui.TextEntryWidget, selection: Edit.Selection) void {
     const widget_selection = entry.textLayout.selectionGet(entry.len);
     widget_selection.cursor = selection.cursor;
     widget_selection.start = @min(selection.cursor, selection.anchor);
@@ -402,13 +463,14 @@ test "empty malformed and stale paste preserve a multiline selection" {
     try std.testing.expect(!state.external_change);
 }
 
-test "paste capacity rejection and every OOM preserve the original editor" {
-    try std.testing.checkAllAllocationFailures(std.testing.allocator, pasteRejectionAllocationCase, .{});
+test "paste with no space for the first code point preserves the editor" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, pasteFullAllocationCase, .{});
 }
 
-fn pasteRejectionAllocationCase(gpa: Allocator) !void {
+fn pasteFullAllocationCase(gpa: Allocator) !void {
     const target: Edit.Target = .{ .widget_id = 42, .generation = 3 };
-    var state: State = .{ .editor = try Edit.init(gpa, "abc", .{ .cursor = 2, .anchor = 1 }, target, 4), .revision = 7 };
+    const selection: Edit.Selection = .{ .cursor = 1, .anchor = 1 };
+    var state: State = .{ .editor = try Edit.init(gpa, "abc", selection, target, 4), .revision = 7 };
     defer state.deinit(gpa);
     var backend: Backend = undefined;
     backend.gpa = gpa;
@@ -417,17 +479,12 @@ fn pasteRejectionAllocationCase(gpa: Allocator) !void {
     entry.init_opts = .{ .text = .{ .buffer = &buffer }, .multiline = true };
     entry.text = &buffer;
     const token: Paste.Token = .{ .target = target, .revision = state.revision };
-    state.applyPaste(&backend, &entry, token, "too large") catch |err| {
-        if (err != error.CapacityExceeded) return err;
-        try std.testing.expectEqualStrings("abc", state.editor.?.text);
-        try std.testing.expectEqualStrings("abc", state.editor.?.snapshot().text);
-        try std.testing.expectEqual(Edit.Selection{ .cursor = 2, .anchor = 1 }, state.editor.?.selection);
-        try std.testing.expectEqualSlices(u8, &[_]u8{ 'a', 'b', 'c', 0 }, &buffer);
-        try std.testing.expectEqual(@as(u64, 7), state.revision);
-        try std.testing.expect(!state.external_change);
-        return;
-    };
-    return error.ExpectedCapacityRejection;
+    try state.applyPaste(&backend, &entry, token, "世界");
+    try std.testing.expectEqualStrings("abc", state.editor.?.text);
+    try std.testing.expectEqual(selection, state.editor.?.selection);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 'a', 'b', 'c', 0 }, &buffer);
+    try std.testing.expectEqual(@as(u64, 7), state.revision);
+    try std.testing.expect(!state.external_change);
 }
 
 test "selection change away and back invalidates an earlier paste token" {
