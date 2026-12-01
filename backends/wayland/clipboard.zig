@@ -264,7 +264,7 @@ pub const State = struct {
         } else {
             const offer = self.selection.?;
             const mime = offer.mime orelse return error.Unavailable;
-            const deadline = try deadlineNs();
+            const deadline = deadlineNs(self.reactor.io);
             var fds: [2]c_int = undefined;
             if (linux.errno(linux.pipe2(&fds, .{ .CLOEXEC = true })) != .SUCCESS) return error.PipeFailed;
             errdefer closeFd(fds[0]);
@@ -413,7 +413,7 @@ pub const State = struct {
         if (self.write_count >= max_writes) return error.Busy;
         try makeNonblocking(fd);
         if (linux.errno(linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC)) != .SUCCESS) return error.FcntlFailed;
-        const deadline = try deadlineNs();
+        const deadline = deadlineNs(self.reactor.io);
         const transfer = try self.gpa.create(WriteTransfer);
         errdefer self.gpa.destroy(transfer);
         const copy = try self.gpa.dupe(u8, source.text);
@@ -640,11 +640,10 @@ fn makeNonblocking(fd: c_int) !void {
     const nonblock: linux.O = .{ .NONBLOCK = true };
     if (linux.errno(linux.fcntl(fd, linux.F.SETFL, flags | @as(u32, @bitCast(nonblock)))) != .SUCCESS) return error.FcntlFailed;
 }
-fn deadlineNs() !u64 {
-    var ts: linux.timespec = undefined;
-    if (linux.errno(linux.clock_gettime(.MONOTONIC, &ts)) != .SUCCESS) return error.ClockFailed;
-    const now: u64 = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-    return std.math.add(u64, now, transfer_timeout_ns) catch error.ClockFailed;
+fn deadlineNs(io: std.Io) u64 {
+    const raw = std.Io.Clock.awake.now(io).nanoseconds;
+    const now: u64 = if (raw < 0) 0 else @intCast(raw);
+    return now +| transfer_timeout_ns;
 }
 
 /// Mask signals on only this thread for the bounded nonblocking write, so the
@@ -805,7 +804,7 @@ test "result preserves original delayed paste target and generation" {
     try std.testing.expect(!result.matches(92, 7));
 }
 test "offline state distinguishes unavailable empty and unknown, cancels result" {
-    var reactor = Reactor.init(std.testing.allocator);
+    var reactor = Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     const display: *wl.Display = @ptrFromInt(1);
     const state = try State.init(std.testing.allocator, display, null, null, &reactor);
@@ -845,7 +844,7 @@ fn testReadPipe(state: *State) !c_int {
     const transfer = try state.gpa.create(ReadTransfer);
     errdefer state.gpa.destroy(transfer);
     transfer.* = .{ .state = state, .fd = fds[0], .request = .{ .request_id = 1, .target = 41, .generation = 9, .selection_revision = state.selection_revision, .outcome = .{ .failure = .not_ready } } };
-    transfer.registration = try state.reactor.add(.{ .fd = fds[0], .events = std.posix.POLL.IN, .deadline_ns = try deadlineNs(), .userdata = transfer, .callback = readReady });
+    transfer.registration = try state.reactor.add(.{ .fd = fds[0], .events = std.posix.POLL.IN, .deadline_ns = deadlineNs(state.reactor.io), .userdata = transfer, .callback = readReady });
     state.read_transfer = transfer;
     state.cache_status = .not_ready;
     state.cache_revision +%= 1;
@@ -856,7 +855,7 @@ fn testState(gpa: std.mem.Allocator, reactor: *Reactor) !*State {
 }
 
 test "synthetic read handles EAGAIN partial UTF-8 and EOF without waiting" {
-    var reactor = Reactor.init(std.testing.allocator);
+    var reactor = Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     const state = try testState(std.testing.allocator, &reactor);
     defer state.deinit();
@@ -885,7 +884,7 @@ test "synthetic read handles EAGAIN partial UTF-8 and EOF without waiting" {
 }
 test "synthetic read timeout IO failure invalid UTF-8 and cancellation" {
     inline for (.{ Failure.timeout, Failure.io, Failure.invalid_utf8, Failure.cancelled, Failure.selection_changed }) |expected| {
-        var reactor = Reactor.init(std.testing.allocator);
+        var reactor = Reactor.init(std.testing.allocator, std.testing.io);
         defer reactor.deinit();
         const state = try testState(std.testing.allocator, &reactor);
         defer state.deinit();
@@ -919,7 +918,7 @@ test "synthetic read timeout IO failure invalid UTF-8 and cancellation" {
 }
 test "failed reactor removal retains owned fd and userdata until maintenance" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
-    var reactor = Reactor.init(failing.allocator());
+    var reactor = Reactor.init(failing.allocator(), std.testing.io);
     defer reactor.deinit();
     const state = try testState(std.testing.allocator, &reactor);
     defer state.deinit();
@@ -942,7 +941,7 @@ test "failed reactor removal retains owned fd and userdata until maintenance" {
     try std.testing.expectEqual(Failure.timeout, result.outcome.failure);
 }
 test "source send failure timeout and unsupported MIME always close given fd" {
-    var reactor = Reactor.init(std.testing.allocator);
+    var reactor = Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     const state = try testState(std.testing.allocator, &reactor);
     defer state.deinit();
@@ -963,7 +962,7 @@ test "source send failure timeout and unsupported MIME always close given fd" {
     }
 }
 test "synthetic source write advances partial data and EAGAIN without blocking" {
-    var reactor = Reactor.init(std.testing.allocator);
+    var reactor = Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     const state = try testState(std.testing.allocator, &reactor);
     defer state.deinit();
@@ -1011,7 +1010,7 @@ test "closed source receiver cannot terminate process through SIGPIPE" {
     try std.testing.expectEqual(linux.E.PIPE, linux.errno(writeWithoutSigpipe(pipe[1], "synthetic")));
 }
 fn testAllocationLifecycle(gpa: std.mem.Allocator) !void {
-    var reactor = Reactor.init(gpa);
+    var reactor = Reactor.init(gpa, std.testing.io);
     defer reactor.deinit();
     const state = try testState(gpa, &reactor);
     defer state.deinit();
@@ -1025,7 +1024,7 @@ test "allocation failures unwind state cache buffer and registration lifecycle" 
     try std.testing.checkAllAllocationFailures(std.testing.allocator, testAllocationLifecycle, .{});
 }
 fn testSendAllocationLifecycle(gpa: std.mem.Allocator) !void {
-    var reactor = Reactor.init(gpa);
+    var reactor = Reactor.init(gpa, std.testing.io);
     defer reactor.deinit();
     const state = try testState(gpa, &reactor);
     defer state.deinit();
@@ -1044,7 +1043,7 @@ test "source send allocation failures unwind owned event fd and text" {
 }
 
 test "cache revision changes during transfer preserve selection revision" {
-    var reactor = Reactor.init(std.testing.allocator);
+    var reactor = Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     const state = try testState(std.testing.allocator, &reactor);
     defer state.deinit();
@@ -1069,7 +1068,7 @@ test "cache revision changes during transfer preserve selection revision" {
 }
 
 test "taking a mismatched request preserves the result and its ownership" {
-    var reactor = Reactor.init(std.testing.allocator);
+    var reactor = Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     const state = try testState(std.testing.allocator, &reactor);
     defer state.deinit();

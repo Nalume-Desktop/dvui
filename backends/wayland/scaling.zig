@@ -148,15 +148,18 @@ fn apply(self: *State, backend: *Backend, factor: f32, fractional: bool) void {
 pub fn toPhysicalPoint(self: *const State, x_fixed: wl.Fixed, y_fixed: wl.Fixed) dvui.Point.Physical {
     const x: f32 = @floatCast(wl.Fixed.toDouble(x_fixed));
     const y: f32 = @floatCast(wl.Fixed.toDouble(y_fixed));
-    return .{ .x = x * self.scale, .y = y * self.scale };
+    const sx = if (self.size_natural.w > 0) self.size_physical.w / self.size_natural.w else self.scale;
+    const sy = if (self.size_natural.h > 0) self.size_physical.h / self.size_natural.h else self.scale;
+    return .{ .x = x * sx, .y = y * sy };
 }
 
 fn physicalDimension(logical: f32, factor: f32) i32 {
-    return @intFromFloat(@min(@max(@ceil(@as(f64, logical) * factor), 1), std.math.maxInt(i32)));
+    return @intFromFloat(@min(@max(@round(@as(f64, logical) * factor), 1), std.math.maxInt(i32)));
 }
 
-test "fractional buffers round up and remain nonzero" {
-    try std.testing.expectEqual(@as(i32, 127), physicalDimension(101, 1.25));
+test "fractional buffers round to nearest integer and remain nonzero" {
+    try std.testing.expectEqual(@as(i32, 126), physicalDimension(101, 1.25));
+    try std.testing.expectEqual(@as(i32, 152), physicalDimension(101, 1.5));
     try std.testing.expectEqual(@as(i32, 1), physicalDimension(0, 1));
     try std.testing.expectEqual(std.math.maxInt(i32), physicalDimension(1e20, 2));
 }

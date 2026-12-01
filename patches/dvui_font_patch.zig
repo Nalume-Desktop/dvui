@@ -110,7 +110,7 @@ fn patchRender(gpa: Allocator, p: *[]u8) !void {
     try one(gpa, p, "        var gi = try fce.glyphInfoGetOrReplacement(cw.gpa, if (halfspace) ' ' else codepoint);", @embedFile("dvui_font/Render.resolve.zig"));
     try one(gpa, p, "            const kk = fce.kern(last_codepoint, codepoint);", "            const kk = dvui.Font.Pipeline.kern(previous, resolved);");
     try one(gpa, p, "        last_codepoint = codepoint;", "        last_codepoint = codepoint;\n        previous = resolved;");
-    try one(gpa, p, "        if (gi.w > 0) {", "        if (gi.w > 0) {\n            try batches.append(cw.arena(), .{ .start = builder.indices.items.len, .texture = glyph_atlas });");
+    try one(gpa, p, "        if (gi.w > 0) {", "        if (gi.w > 0) {\n            if (batches.items.len == 0 or batches.items[batches.items.len - 1].texture.ptr != glyph_atlas.ptr) {\n                try batches.append(cw.arena(), .{ .start = builder.indices.items.len, .texture = glyph_atlas });\n            }");
     try each(gpa, p, "fce.height * target_fraction * opts.font.line_height_factor", "mixed.height * target_fraction * opts.font.line_height_factor", 2);
     try one(gpa, p, "    try renderTriangles(tri, texture_atlas);", @embedFile("dvui_font/Render.submit.zig"));
 }

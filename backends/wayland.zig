@@ -17,6 +17,7 @@ pub const event_loop = @import("wayland/event_loop.zig");
 pub const Reactor = @import("wayland/reactor.zig").Reactor;
 pub const ReactorSourceId = @import("wayland/reactor.zig").SourceId;
 pub const ReactorReady = @import("wayland/reactor.zig").Ready;
+pub const Waker = @import("wayland/reactor.zig").Waker;
 pub const Workspaces = @import("wayland/workspaces.zig");
 pub const ImeEntry = @import("wayland/ime_entry.zig");
 pub const Popup = @import("wayland/popup.zig");

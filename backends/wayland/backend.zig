@@ -52,7 +52,7 @@ pub fn attachNative(self: *Backend) !void {
         if (self.oom) return error.OutOfMemory;
         if (self.close_requested) return error.SurfaceClosed;
         if (self.toplevel.initial_configure_received) break;
-        try event_loop.dispatch(self.display, try initialConfigureTimeoutMs(deadline, self.nanoTime()));
+        try event_loop.dispatch(self.io, self.display, try initialConfigureTimeoutMs(deadline, self.nanoTime()));
     }
 }
 
@@ -67,11 +67,11 @@ pub fn deinit(self: *Backend) void {
 }
 
 pub fn nanoTime(self: *Backend) i128 {
-    return std.Io.Clock.boot.now(self.io).nanoseconds;
+    return std.Io.Clock.awake.now(self.io).nanoseconds;
 }
 
 pub fn sleep(self: *Backend, ns: u64) void {
-    std.Io.Clock.Duration.sleep(.{ .clock = .boot, .raw = .fromNanoseconds(ns) }, self.io) catch {};
+    std.Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromNanoseconds(ns) }, self.io) catch {};
 }
 
 pub fn begin(self: *Backend, arena: std.mem.Allocator) !void {

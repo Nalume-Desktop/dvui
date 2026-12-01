@@ -236,7 +236,7 @@ fn handleKeyboardEvent(event: wl.Keyboard.Event, backend: anytype) void {
             deliverKey(backend, ev.key, if (pressed) .down else .up);
             if (pressed) {
                 const repeatable = if (backend.input.xkb_keymap) |keymap| keymap.keyRepeats(ev.key + 8) != 0 else false;
-                backend.input.repeat.press(ev.key, repeatable, repeatNow() catch return);
+                backend.input.repeat.press(ev.key, repeatable, repeatNow(backend.io));
             } else backend.input.repeat.release(ev.key);
             backend.input.syncRepeat(backend) catch {
                 backend.input.cancelRepeat();
@@ -274,10 +274,9 @@ fn deliverKey(backend: anytype, key: u32, action: @FieldType(dvui.Event.Key, "ac
     }
 }
 
-fn repeatNow() !u64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return error.ClockFailed;
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+fn repeatNow(io: std.Io) u64 {
+    const ns = std.Io.Clock.awake.now(io).nanoseconds;
+    return if (ns < 0) 0 else @intCast(ns);
 }
 
 fn cancelRepeat(self: *State) void {
@@ -305,7 +304,7 @@ fn repeatCallback(comptime BackendPointer: type) *const fn (*anyopaque, Reactor.
     return struct {
         fn ready(userdata: *anyopaque, event: Reactor.Ready) !void {
             const backend: BackendPointer = @ptrCast(@alignCast(userdata));
-            try processRepeat(backend, event, try repeatNow());
+            try processRepeat(backend, event, repeatNow(backend.io));
         }
     }.ready;
 }
@@ -476,6 +475,7 @@ const InputTestWindow = struct {
     }
 };
 const InputTestBackend = struct {
+    io: std.Io = std.testing.io,
     input: State = .{},
     view: ?*InputTestWindow = null,
     reactor: ?*Reactor.Reactor = null,
@@ -584,7 +584,7 @@ test "keyboard callbacks honor compositor repeatability keyup focus and keymap r
 }
 
 test "reactor repeats forwarded keyboard text with text input enabled and cancels cleanup" {
-    var reactor = Reactor.Reactor.init(std.testing.allocator);
+    var reactor = Reactor.Reactor.init(std.testing.allocator, std.testing.io);
     defer reactor.deinit();
     var window: InputTestWindow = .{};
     var backend: InputTestBackend = .{ .view = &window, .reactor = &reactor, .input = try testKeyboard() };
@@ -612,7 +612,7 @@ test "reactor repeats forwarded keyboard text with text input enabled and cancel
 
 test "keyboard capability loss cancels repeat and timer creation OOM leaves no held key" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
-    var reactor = Reactor.Reactor.init(failing.allocator());
+    var reactor = Reactor.Reactor.init(failing.allocator(), std.testing.io);
     defer reactor.deinit();
     var window: InputTestWindow = .{};
     var backend: InputTestBackend = .{ .view = &window, .reactor = &reactor, .input = try testKeyboard() };

@@ -6,22 +6,23 @@ const ns_per_ms = 1_000_000;
 const reactor_callback_budget = 64;
 
 /// Runs on the Wayland/EGL owner thread. Negative timeouts wait indefinitely.
-pub fn dispatch(display: *wl.Display, timeout_ms: i32) !void {
-    var poller: NativePoller = .{};
+pub fn dispatch(io: std.Io, display: *wl.Display, timeout_ms: i32) !void {
+    var poller: NativePoller = .{ .io = io };
     try pump(display, &poller, timeout_ms);
 }
 
 /// Foreign callbacks run only after Wayland read preparation has ended.
-pub fn dispatchWithReactor(display: *wl.Display, reactor: *Reactor, timeout_ms: i32) !void {
-    var poller: ReactorPoller = .{ .reactor = reactor };
+pub fn dispatchWithReactor(io: std.Io, display: *wl.Display, reactor: *Reactor, timeout_ms: i32) !void {
+    var poller: ReactorPoller = .{ .io = io, .reactor = reactor };
     try pumpWithReactor(display, &poller, timeout_ms);
 }
 
 const ReactorPoller = struct {
+    io: std.Io,
     reactor: *Reactor,
 
-    fn nowNs(_: *ReactorPoller) !u64 {
-        var native: NativePoller = .{};
+    fn nowNs(self: *ReactorPoller) !u64 {
+        var native: NativePoller = .{ .io = self.io };
         return native.nowNs();
     }
 
@@ -50,10 +51,11 @@ fn hasOtherReady(poller: anytype) bool {
 }
 
 const NativePoller = struct {
-    fn nowNs(_: *NativePoller) !u64 {
-        var ts: std.c.timespec = undefined;
-        if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return error.ClockFailed;
-        return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+    io: std.Io,
+
+    fn nowNs(self: *NativePoller) !u64 {
+        const ns = std.Io.Clock.awake.now(self.io).nanoseconds;
+        return if (ns < 0) 0 else @intCast(ns);
     }
 
     fn wait(_: *NativePoller, fd: c_int, events: i16, timeout_ms: i32) !i16 {
@@ -303,13 +305,13 @@ test "pending dispatch failure and disconnected prepare propagate" {
 }
 
 test "native poll and monotonic clock compile and run" {
-    var poller: NativePoller = .{};
+    var poller: NativePoller = .{ .io = std.testing.io };
     try std.testing.expect(try poller.nowNs() > 0);
     try std.testing.expectEqual(@as(i16, 0), try poller.wait(-1, std.posix.POLL.IN, 0));
     // Taking an observable function pointer also analyzes the real wrapper path.
-    var entry: *const fn (*wl.Display, i32) anyerror!void = dispatch;
+    var entry: *const fn (std.Io, *wl.Display, i32) anyerror!void = dispatch;
     std.mem.doNotOptimizeAway(&entry);
-    var reactor_entry: *const fn (*wl.Display, *Reactor, i32) anyerror!void = dispatchWithReactor;
+    var reactor_entry: *const fn (std.Io, *wl.Display, *Reactor, i32) anyerror!void = dispatchWithReactor;
     std.mem.doNotOptimizeAway(&reactor_entry);
 }
 
