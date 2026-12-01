@@ -10,10 +10,9 @@ fn readU32(bytes: []const u8, at: usize) u32 {
     return std.mem.readInt(u32, bytes[at..][0..4], .big);
 }
 
-/// Derive an adversarial fixture from pinned Vera: the primary lacks ASCII A.
-/// The fallback has A. This catches ASCII fast-path/non-ASCII heuristics and
-/// FreeType .notdef-success mistakes without depending on host-installed fonts.
-fn missingAscii(gpa: std.mem.Allocator) ![]u8 {
+/// Remove a mapping from pinned Vera's format-4 cmap without a host font.
+/// The fixture may remap other characters in the same segment.
+fn withoutAscii(gpa: std.mem.Allocator, codepoint: u16) ![]u8 {
     const bytes = try gpa.dupe(u8, dvui.Font.Source.fallback.bytes);
     errdefer gpa.free(bytes);
     var table: usize = 12;
@@ -30,9 +29,9 @@ fn missingAscii(gpa: std.mem.Allocator) ![]u8 {
                     const deltas = starts + count * 2;
                     const offsets = deltas + count * 2;
                     for (0..count) |i| {
-                        if (readU16(bytes, starts + i * 2) <= 'A' and readU16(bytes, ends + i * 2) >= 'A') {
+                        if (readU16(bytes, starts + i * 2) <= codepoint and readU16(bytes, ends + i * 2) >= codepoint) {
                             if (readU16(bytes, offsets + i * 2) != 0) return error.UnexpectedFixtureCmap;
-                            std.mem.writeInt(u16, bytes[deltas + i * 2 ..][0..2], 0 -% @as(u16, 'A'), .big);
+                            std.mem.writeInt(u16, bytes[deltas + i * 2 ..][0..2], 0 -% codepoint, .big);
                             return bytes;
                         }
                     }
@@ -59,7 +58,7 @@ fn layout(result: *dvui.TextLayoutWidget, font: dvui.Font) void {
 /// staging, retry once, and then publish the later valid pinned candidate.
 pub fn runRecovery(window: *dvui.Window) !void {
     const t = std.testing;
-    const primary_bytes = try missingAscii(window.gpa);
+    const primary_bytes = try withoutAscii(window.gpa, 'A');
     defer window.gpa.free(primary_bytes);
     defer {
         if (window.fonts.active_generation == 0xf010 or window.fonts.active_generation == 0xf012)
@@ -146,9 +145,29 @@ pub fn runRecovery(window: *dvui.Window) !void {
     ended = true;
 }
 
+fn checkFontWithoutLatinM(window: *dvui.Window) !void {
+    const bytes = try withoutAscii(window.gpa, 'M');
+    defer window.gpa.free(bytes);
+    const source: dvui.Font.Source = .{
+        .family = dvui.Font.array("test:sizing:no-latin-m"),
+        .bytes = bytes,
+        .identity = 1,
+        .generation = 0xf003,
+        .actual_weight = 80,
+    };
+    try window.stageFontSources(&.{source});
+    defer window.retireFontGeneration(source.generation);
+
+    var entry = try dvui.Font.Cache.Entry.init(window.gpa, source, source.font().withSize(16), false);
+    defer entry.deinit(window.gpa, window.backend);
+    try std.testing.expect(!entry.hasGlyph('M'));
+    try std.testing.expect(std.math.isFinite(entry.em_height) and entry.em_height > 0);
+}
+
 pub fn run(window: *dvui.Window) !void {
+    try checkFontWithoutLatinM(window);
     try runRecovery(window);
-    const primary_bytes = try missingAscii(window.gpa);
+    const primary_bytes = try withoutAscii(window.gpa, 'A');
     defer {
         // Dedicated test-window cleanup must retire the lease even on assertion
         // failure; any frame defer below drains commands before this defer runs.

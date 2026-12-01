@@ -4,6 +4,16 @@ pub fn charIndex(self: *Entry, codepoint: u32) u32 {
 pub fn hasGlyph(self: *Entry, codepoint: u32) bool {
     return self.charIndex(codepoint) != 0;
 }
+// Size script-specific fonts using face metrics when Latin M is absent.
+fn sizingHeight(self: *Entry, face_ascent: f32) Error!f32 {
+    if (self.hasGlyph('M')) {
+        const glyph = try self.glyphInfoGenerate('M');
+        if (glyph.h > 0) return glyph.h;
+    }
+    if (!std.math.isFinite(face_ascent) or face_ascent <= 0) return error.FontError;
+    return face_ascent;
+}
+
 fn loadGlyph(self: *Entry, codepoint: u32) !void {
     return FreeType.intToError(if (codepoint & 0x80000000 != 0)
         c.FT_Load_Glyph(self.face, self.charIndex(codepoint), self.loadFlags())

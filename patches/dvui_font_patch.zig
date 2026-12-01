@@ -85,6 +85,12 @@ fn patchCache(gpa: Allocator, p: *[]u8) !void {
     try one(gpa, p, "c.FT_Open_Face(dvui.ft2lib, &args, 0, &face)", "c.FT_Open_Face(dvui.ft2lib, &args, @intCast(source.face_index), &face)");
     try before(gpa, p, "                var pixel_size =", @embedFile("dvui_font/Entry.transform.zig"));
     try one(gpa, p, "c.stbtt_GetFontOffsetForIndex(source.bytes.ptr, 0)", "c.stbtt_GetFontOffsetForIndex(source.bytes.ptr, @intCast(source.face_index))");
+    try between(gpa, p, "                    const M = try entry.glyphInfoGenerate('M');", "                    if (M.h <= font.size", "                    const sizing_height = try entry.sizingHeight(fascent);\n\n");
+    try one(gpa, p, "if (M.h <= font.size", "if (sizing_height <= font.size");
+    try one(gpa, p, "entry.em_height = M.h;", "entry.em_height = sizing_height;");
+    try between(gpa, p, "                const M = try entry.glyphInfoGenerate('M');\n                if", "                entry.scaleFactor =", "                const sizing_height = try entry.sizingHeight(@floatFromInt(face_ascent));\n");
+    try one(gpa, p, " / M.h;", " / sizing_height;");
+    try one(gpa, p, "entry.scaleFactor * M.h;", "entry.scaleFactor * sizing_height;");
     try each(gpa, p, ".face = face,", ".source = source,\n                    .request_font = font,\n                    .source_generation = source.generation,\n                    .face = face,", 2);
     try each(gpa, p, "entry.embolden = embolden;", "entry.embolden = embolden or source.embolden or (source.generation != 0 and font.weight == .bold and source.actual_weight < 180);", 2);
     try between(gpa, p, "        pub fn glyphInfoGetOrReplacement(", "        pub fn glyphInfoGet(", @embedFile("dvui_font/Replacement.methods.zig"));
