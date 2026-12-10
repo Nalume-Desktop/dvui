@@ -16,7 +16,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, display: *wl.Display, toplevel: 
     const width: u32, const height: u32 = switch (toplevel.surface_role) {
         .window => |options| .{ options.width, options.height },
         .layer => |options| .{ options.width, options.height },
-        .popup => |options| .{ @intCast(options.width), @intCast(options.height) },
+        .popup => |options| .{ @intCast(@max(options.width, 0)), @intCast(@max(options.height, 0)) },
     };
     dvui.io = io;
     return .{
@@ -39,6 +39,12 @@ pub fn attach(self: *Backend, view: *dvui.Window) !void {
 
 pub fn attachNative(self: *Backend) !void {
     self.toplevel.attach(self);
+    errdefer {
+        self.toplevel.detach();
+        self.text_input.deinit(self.gpa);
+        self.input.deinit();
+        self.scaling.deinit(self);
+    }
     try self.scaling.attach(self);
     try self.input.attach(self);
     try self.text_input.attach(self);

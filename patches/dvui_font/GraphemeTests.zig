@@ -5,7 +5,7 @@ test "Unicode 17.0.0 complete UAX29 grapheme conformance" {
     var lines = std.mem.splitScalar(u8, @embedFile("GraphemeBreakTest.txt"), '\n');
     var cases: usize = 0;
     while (lines.next()) |line| {
-        const body = line[0 .. std.mem.indexOfScalar(u8, line, '#') orelse line.len];
+        const body = line[0 .. std.mem.findScalar(u8, line, '#') orelse line.len];
         var tokens = std.mem.tokenizeAny(u8, body, " \t\r");
         var text: [8192]u8 = undefined;
         var length: usize = 0;

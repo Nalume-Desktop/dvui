@@ -1,5 +1,7 @@
 const std = @import("std");
 const wayland = @import("wayland");
+const event_loop = @import("event_loop.zig");
+const drain_timeout_ns: u64 = 500 * std.time.ns_per_ms;
 const wl = wayland.client.wl;
 const ext = wayland.client.ext;
 const Manager = ext.WorkspaceManagerV1;
@@ -373,7 +375,7 @@ pub const State = struct {
         const manager = try self.requireManager();
         const handle = try self.requireGroup(group);
         try self.reducer.requireCreate(group);
-        if (std.mem.indexOfScalar(u8, name, 0) != null) return error.InvalidName;
+        if (std.mem.findScalar(u8, name, 0) != null) return error.InvalidName;
         const terminated = try self.gpa.dupeSentinel(u8, name, 0);
         defer self.gpa.free(terminated);
         handle.createWorkspace(terminated);
@@ -441,16 +443,41 @@ pub const State = struct {
         self.stopping = false;
     }
 
+    fn nowNs() ?u64 {
+        var ts: std.c.timespec = undefined;
+        if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return null;
+        return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    }
+
     fn drainManager(self: *State) void {
         // stop permits further new_id events until finished. Keep listener data alive
         // and destroy each announced child, rather than orphaning queued child proxies.
-        // XML promises eventual finished, without a timeout guarantee.
+        // Bound the wait so a stalled compositor cannot hang teardown indefinitely.
+        if (self.manager == null) return;
+        const start = nowNs() orelse {
+            if (self.manager) |manager| manager.destroy();
+            self.manager = null;
+            self.stopping = false;
+            return;
+        };
+        const deadline = start +| drain_timeout_ns;
         while (self.manager != null) {
-            if (self.display.dispatch() != .SUCCESS) {
+            const now = nowNs() orelse deadline;
+            const remaining_ns = deadline -| now;
+            if (remaining_ns == 0) {
                 if (self.manager) |manager| manager.destroy();
                 self.manager = null;
+                self.stopping = false;
                 break;
             }
+            const remaining_ms = remaining_ns / std.time.ns_per_ms + @intFromBool(remaining_ns % std.time.ns_per_ms != 0);
+            const timeout_ms: i32 = @intCast(@min(remaining_ms, std.math.maxInt(i32)));
+            event_loop.dispatch(self.display, timeout_ms) catch {
+                if (self.manager) |manager| manager.destroy();
+                self.manager = null;
+                self.stopping = false;
+                break;
+            };
         }
     }
 
@@ -665,10 +692,6 @@ pub const State = struct {
         }
     }
 };
-
-pub fn init(gpa: std.mem.Allocator, display: *wl.Display) !*State {
-    return State.init(gpa, display);
-}
 
 test "workspace reducer publishes owned new and changed data only at done" {
     var reducer = Reducer.init(std.testing.allocator);

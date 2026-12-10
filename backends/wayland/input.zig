@@ -8,6 +8,7 @@ const input_state = @import("input_state.zig");
 const Reactor = @import("reactor.zig");
 const State = @This();
 
+seat: ?*wl.Seat = null,
 pointer: ?*wl.Pointer = null,
 cursor_device: ?*@import("wayland").client.wp.CursorShapeDeviceV1 = null,
 cursor: @import("cursor.zig") = .{},
@@ -34,11 +35,13 @@ pub fn init() !State {
 
 pub fn attach(self: *State, backend: *Backend) !void {
     const seat = backend.toplevel.globals.seat orelse return;
-    seat.setListener(*Backend, seatListener, backend);
+    self.seat = seat;
+    seat.setListener(?*Backend, seatListener, backend);
     try self.updateCapabilities(seat, backend);
 }
 
 pub fn deinit(self: *State) void {
+    if (self.seat) |seat| seat.setListener(?*Backend, seatListener, null);
     if (self.repeat_source) |source| self.repeat_reactor.?.remove(source) catch unreachable;
     if (self.cursor_device) |device| device.destroy();
     if (self.pointer) |pointer| releasePointer(pointer);
@@ -76,7 +79,8 @@ fn updateCapabilities(self: *State, seat: *wl.Seat, backend: *Backend) !void {
     }
 }
 
-fn seatListener(seat: *wl.Seat, event: wl.Seat.Event, backend: *Backend) void {
+fn seatListener(seat: *wl.Seat, event: wl.Seat.Event, maybe_backend: ?*Backend) void {
+    const backend = maybe_backend orelse return;
     switch (event) {
         .capabilities => |ev| {
             backend.input.seat_caps = ev.capabilities;

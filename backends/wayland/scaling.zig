@@ -88,13 +88,13 @@ pub fn leave(self: *State, backend: *Backend, output: *wl.Output) void {
 }
 
 fn rememberOutput(self: *State, gpa: std.mem.Allocator, info: *Registry.OutputInfo) !void {
-    if (std.mem.indexOfScalar(*Registry.OutputInfo, self.entered_outputs.items, info) == null) {
+    if (std.mem.findScalar(*Registry.OutputInfo, self.entered_outputs.items, info) == null) {
         try self.entered_outputs.append(gpa, info);
     }
 }
 
 fn forgetOutput(self: *State, info: *Registry.OutputInfo) void {
-    if (std.mem.indexOfScalar(*Registry.OutputInfo, self.entered_outputs.items, info)) |index| {
+    if (std.mem.findScalar(*Registry.OutputInfo, self.entered_outputs.items, info)) |index| {
         _ = self.entered_outputs.swapRemove(index);
     }
 }
@@ -114,7 +114,7 @@ fn applyIntegerScale(self: *State, backend: *Backend) void {
 fn outputChanged(userdata: *anyopaque, info: *Registry.OutputInfo) void {
     const backend: *Backend = @ptrCast(@alignCast(userdata));
     const self = &backend.scaling;
-    if (std.mem.indexOfScalar(*Registry.OutputInfo, self.entered_outputs.items, info) == null) return;
+    if (std.mem.findScalar(*Registry.OutputInfo, self.entered_outputs.items, info) == null) return;
     if (!info.available) self.forgetOutput(info);
     self.applyIntegerScale(backend);
 }

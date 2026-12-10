@@ -29,7 +29,7 @@ pub fn apply(b: *std.Build, dep: *std.Build.Dependency, dvui: *std.Build.Module)
 }
 
 pub fn patchSource(gpa: Allocator, leaf: []const u8, source: []const u8) ![]u8 {
-    if (std.mem.indexOf(u8, source, marker_name) != null) return error.AlreadyPatched;
+    if (std.mem.find(u8, source, marker_name) != null) return error.AlreadyPatched;
     var p = try gpa.dupe(u8, source);
     errdefer gpa.free(p);
     if (std.mem.eql(u8, leaf, "Font.zig")) try patchFont(gpa, &p) else if (std.mem.eql(u8, leaf, "FontCache.zig")) try patchCache(gpa, &p) else if (std.mem.eql(u8, leaf, "Window.zig")) {
@@ -145,8 +145,8 @@ fn append(gpa: Allocator, p: *[]u8, text: []const u8) !void {
 }
 fn between(gpa: Allocator, p: *[]u8, start: []const u8, end: []const u8, replacement: []const u8) !void {
     if (std.mem.count(u8, p.*, start) != 1 or std.mem.count(u8, p.*, end) != 1) return error.PinnedSourceDrift;
-    const a = std.mem.indexOf(u8, p.*, start).?;
-    const z = std.mem.indexOfPos(u8, p.*, a, end) orelse return error.PinnedSourceDrift;
+    const a = std.mem.find(u8, p.*, start).?;
+    const z = std.mem.findPos(u8, p.*, a, end) orelse return error.PinnedSourceDrift;
     const q = try std.mem.concat(gpa, u8, &.{ p.*[0..a], replacement, p.*[z..] });
     gpa.free(p.*);
     p.* = q;

@@ -14,21 +14,26 @@ const EGL_SURFACE_TYPE = 0x3033;
 const EGL_WINDOW_BIT = 0x4;
 const EGL_CONTEXT_MAJOR_VERSION = 0x3098;
 const EGL_CONTEXT_MINOR_VERSION = 0x30FB;
+const EGL_OPENGL_ES_API: c_uint = 0x30A0;
+const EGL_DRAW: c_int = 0x3059;
+const EGL_READ: c_int = 0x305A;
 
 extern "c" fn eglGetPlatformDisplay(platform: c_uint, display: ?*anyopaque, attrib_list: ?[*]const isize) ?*anyopaque;
 extern "c" fn eglInitialize(dpy: ?*anyopaque, major: ?*c_int, minor: ?*c_int) c_int;
+extern "c" fn eglBindAPI(api: c_uint) c_int;
 pub extern "c" fn eglGetProcAddress(procname: [*:0]const u8) ?*const anyopaque;
 extern "c" fn eglChooseConfig(dpy: ?*anyopaque, attrib_list: ?[*]const c_int, configs: ?*?*anyopaque, config_size: c_int, num_config: ?*c_int) c_int;
 extern "c" fn eglCreateContext(dpy: ?*anyopaque, config: ?*anyopaque, share_context: ?*anyopaque, attrib_list: ?[*]const c_int) ?*anyopaque;
 extern "c" fn eglCreateWindowSurface(dpy: ?*anyopaque, config: ?*anyopaque, win: ?*anyopaque, attrib_list: ?[*]const c_int) ?*anyopaque;
 extern "c" fn eglMakeCurrent(dpy: ?*anyopaque, draw: ?*anyopaque, read: ?*anyopaque, ctx: ?*anyopaque) c_int;
+extern "c" fn eglGetCurrentDisplay() ?*anyopaque;
+extern "c" fn eglGetCurrentSurface(readdraw: c_int) ?*anyopaque;
 extern "c" fn eglGetCurrentContext() ?*anyopaque;
 extern "c" fn eglDestroySurface(dpy: ?*anyopaque, surface: ?*anyopaque) c_int;
 extern "c" fn eglDestroyContext(dpy: ?*anyopaque, ctx: ?*anyopaque) c_int;
 pub extern "c" fn eglSwapBuffers(dpy: ?*anyopaque, surface: ?*anyopaque) c_int;
 extern "c" fn eglSwapInterval(dpy: ?*anyopaque, interval: c_int) c_int;
 extern "c" fn eglTerminate(dpy: ?*anyopaque) c_int;
-extern "c" fn eglGetError() c_int;
 
 extern "c" fn wl_egl_window_create(surface: *anyopaque, width: c_int, height: c_int) ?*anyopaque;
 extern "c" fn wl_egl_window_destroy(window: *anyopaque) void;
@@ -78,6 +83,10 @@ pub fn eglCreateSized(_: std.mem.Allocator, display: *wl.Display, wl_surface: *w
         return error.EglConfigNotFound;
     }
 
+    if (eglBindAPI(EGL_OPENGL_ES_API) != EGL_TRUE) {
+        return error.EglBindApiFailed;
+    }
+
     const context_attribs = [_]c_int{
         EGL_CONTEXT_MAJOR_VERSION, 3,
         EGL_CONTEXT_MINOR_VERSION, 0,
@@ -89,10 +98,21 @@ pub fn eglCreateSized(_: std.mem.Allocator, display: *wl.Display, wl_surface: *w
     const egl_surface = eglCreateWindowSurface(egl_display, egl_config, wl_egl_window, null) orelse return error.EglSurfaceCreationFailed;
     errdefer _ = eglDestroySurface(egl_display, egl_surface);
 
+    const prev_display = eglGetCurrentDisplay();
+    const prev_draw = eglGetCurrentSurface(EGL_DRAW);
+    const prev_read = eglGetCurrentSurface(EGL_READ);
+    const prev_context = eglGetCurrentContext();
+
     if (eglMakeCurrent(egl_display, egl_surface, egl_surface, egl_context) != EGL_TRUE) {
         return error.EglMakeCurrentFailed;
     }
-    errdefer _ = eglMakeCurrent(egl_display, null, null, null);
+    errdefer {
+        if (prev_display != null and prev_context != null) {
+            _ = eglMakeCurrent(prev_display, prev_draw, prev_read, prev_context);
+        } else {
+            _ = eglMakeCurrent(egl_display, null, null, null);
+        }
+    }
     // Frame pacing belongs to the default Wayland queue. The EGL default
     // interval of one can wait forever for an obscured surface and prevent
     // the shared event loop from dispatching ping, input, or other windows.

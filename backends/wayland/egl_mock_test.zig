@@ -9,8 +9,10 @@ var surfaces: [4]Surface = undefined;
 var contexts: [4]u8 = undefined;
 var windows: [4]u8 = undefined;
 var count: usize = 0;
+var current_display: ?*anyopaque = null;
 var current_context: ?*anyopaque = null;
 var current_surface: ?*Surface = null;
+var bound_api: c_uint = 0;
 var interval_calls: usize = 0;
 var destroy_contexts: usize = 0;
 var destroy_windows: usize = 0;
@@ -23,8 +25,10 @@ var platform_calls: usize = 0;
 fn reset() void {
     surfaces = @splat(.{});
     count = 0;
+    current_display = null;
     current_context = null;
     current_surface = null;
+    bound_api = 0;
     interval_calls = 0;
     destroy_contexts = 0;
     destroy_windows = 0;
@@ -52,6 +56,10 @@ export fn eglInitialize(_: ?*anyopaque, major: ?*c_int, minor: ?*c_int) c_int {
     minor.?.* = 5;
     return 1;
 }
+export fn eglBindAPI(api: c_uint) c_int {
+    bound_api = api;
+    return 1;
+}
 export fn eglChooseConfig(_: ?*anyopaque, _: ?[*]const c_int, configs: ?*?*anyopaque, _: c_int, num_config: ?*c_int) c_int {
     configs.?.* = @ptrFromInt(0x4000);
     num_config.?.* = 1;
@@ -65,11 +73,18 @@ export fn eglCreateWindowSurface(_: ?*anyopaque, _: ?*anyopaque, _: ?*anyopaque,
     count += 1;
     return surface;
 }
-export fn eglMakeCurrent(_: ?*anyopaque, draw: ?*anyopaque, read: ?*anyopaque, context: ?*anyopaque) c_int {
+export fn eglMakeCurrent(display: ?*anyopaque, draw: ?*anyopaque, read: ?*anyopaque, context: ?*anyopaque) c_int {
     if (fail_current or draw != read) return 0;
+    current_display = if (context != null) display else null;
     current_context = context;
     current_surface = if (draw) |surface| @ptrCast(@alignCast(surface)) else null;
     return 1;
+}
+export fn eglGetCurrentDisplay() ?*anyopaque {
+    return current_display;
+}
+export fn eglGetCurrentSurface(_: c_int) ?*anyopaque {
+    return current_surface;
 }
 export fn eglGetCurrentContext() ?*anyopaque {
     return current_context;
@@ -135,6 +150,9 @@ test "failed interval setup cleans native resources and preserves another curren
     try std.testing.expectEqual(@as(usize, 1), destroy_contexts);
     try std.testing.expectEqual(@as(usize, 1), destroy_windows);
     try std.testing.expectEqual(@as(usize, 0), terminates);
+    try std.testing.expectEqual(survivor.egl_context, current_context);
+    try std.testing.expectEqual(survivor.egl_surface, @as(?*anyopaque, current_surface));
+    try std.testing.expectEqual(@as(c_uint, 0x30A0), bound_api);
     fail_interval = false;
     try egl.eglMakeCurrentContext(&survivor);
     try std.testing.expectEqual(@as(c_int, 1), egl.eglSwapBuffers(survivor.egl_display, survivor.egl_surface));

@@ -210,9 +210,9 @@ pub fn commitChanges(self: *State, backend: *Backend) void {
     const text_input = self.text_input orelse return;
     const win = backend.view orelse return;
     const requested = if (self.entered) win.textInputRequested() else null;
-    // Mismatched done still delivers editor edits; only publication waits.
-    if (self.serial_blocked) return;
+    // Mismatched done still delivers editor edits and allows disable(); only enabling/updates wait.
     if (requested) |fallback_rect| {
+        if (self.serial_blocked) return;
         const registration = self.registration;
         const settings = if (registration) |entry| entry.settings else EntrySettings{};
         const rect = toCursorRect(if (registration) |entry| entry.rect else fallback_rect);
@@ -259,6 +259,7 @@ pub fn commitChanges(self: *State, backend: *Backend) void {
         text_input.commit();
         self.commit_count +%= 1;
         self.enabled = false;
+        self.serial_blocked = false;
         self.focused_widget_id = null;
         self.generation +%= 1;
         self.clearRegistration(backend.gpa);

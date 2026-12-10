@@ -272,7 +272,7 @@ pub fn keysymToDvui(sym: xkb.Keysym) ?dvui.enums.Key {
 pub fn isTextInput(text: []const u8) bool {
     if (text.len == 0) return false;
     // Control keys are delivered as key events, not committed text.
-    return text[0] >= 0x20;
+    return text[0] >= 0x20 and text[0] != 0x7f;
 }
 
 test "evdev control keys retain physical mappings" {
@@ -307,10 +307,10 @@ test "Wayland buttons exclude unsupported button codes" {
 
 test "text classifier keeps unicode and excludes control key text" {
     try std.testing.expect(!isTextInput(""));
-    for ([_][]const u8{ "\x00", "\x08", "\t", "\n", "\r", "\x1b", "\x1f" }) |text| {
+    for ([_][]const u8{ "\x00", "\x08", "\t", "\n", "\r", "\x1b", "\x1f", "\x7f" }) |text| {
         try std.testing.expect(!isTextInput(text));
     }
-    for ([_][]const u8{ " ", "a", "\x7f", "\xc3\xa9", "\xe4\xb8\xad", "\xf0\x9f\x98\x80" }) |text| {
+    for ([_][]const u8{ " ", "a", "\xc3\xa9", "\xe4\xb8\xad", "\xf0\x9f\x98\x80" }) |text| {
         try std.testing.expect(isTextInput(text));
     }
 }

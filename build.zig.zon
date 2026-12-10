@@ -1,6 +1,6 @@
 .{
-    .name = .zushell_dvui,
-    .fingerprint = 0x536e73e0943327cd,
+    .name = .dvui,
+    .fingerprint = 0xa35affe5df580229,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.0",
     .dependencies = .{

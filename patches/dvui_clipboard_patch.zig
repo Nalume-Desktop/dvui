@@ -1,26 +1,7 @@
 const std = @import("std");
-const dependency_source = @import("dependency_source.zig");
 const Allocator = std.mem.Allocator;
 
-pub const widget_import_name = "widgets/TextEntryWidget.zig";
-pub const upstream_widget_path = "src/widgets/TextEntryWidget.zig";
 pub const marker_name = "zushell_clipboard_empty_noop_patch";
-
-// Override one imported leaf; the parent alias preserves DVUI type identity.
-pub fn apply(b: *std.Build, dvui_dep: *std.Build.Dependency, dvui_mod: *std.Build.Module) !void {
-    const source = try dependency_source.read(b, dvui_dep, upstream_widget_path, 512 * 1024);
-    defer b.allocator.free(source);
-    const patched = try patchSource(b.allocator, source);
-    defer b.allocator.free(patched);
-    const generated = b.addWriteFiles().add("TextEntryWidget.zig", patched);
-    const widget_mod = b.createModule(.{
-        .root_source_file = generated,
-        .target = dvui_mod.resolved_target,
-        .optimize = dvui_mod.optimize,
-    });
-    widget_mod.addImport("../dvui.zig", dvui_mod);
-    dvui_mod.addImport(widget_import_name, widget_mod);
-}
 
 pub fn patchSource(gpa: Allocator, source: []const u8) ![]u8 {
     const paste = try replaceOnce(

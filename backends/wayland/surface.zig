@@ -11,14 +11,14 @@ const Surface = @This();
 
 pub const Margin = struct { top: i32 = 0, right: i32 = 0, bottom: i32 = 0, left: i32 = 0 };
 pub const WindowOptions = struct {
-    title: [:0]const u8 = "zushell",
-    app_id: [:0]const u8 = "zushell",
+    title: [:0]const u8 = "nalume",
+    app_id: [:0]const u8 = "nalume",
     width: u32 = 640,
     height: u32 = 480,
 };
 pub const LayerOptions = struct {
     layer: zwlr.LayerShellV1.Layer = .top,
-    namespace: [:0]const u8 = "zushell",
+    namespace: [:0]const u8 = "nalume",
     output: ?*wl.Output = null,
     width: u32 = 640,
     height: u32 = 480,
@@ -115,6 +115,7 @@ fn frameListener(callback: *wl.Callback, _: wl.Callback.Event, self: *Surface) v
 /// guarantee focus: the compositor decides whether the token is valid.
 /// Like attach(), this requires Surface to remain at its stable address.
 pub fn requestActivation(self: *Surface, origin: ?*Surface, serial: u32) !bool {
+    if (serial == 0) return false;
     const activation = self.globals.activation orelse return false;
     self.cancelActivation();
     const token = try activation.getActivationToken();
@@ -185,7 +186,9 @@ fn layerSurfaceListener(surface: *zwlr.LayerSurfaceV1, event: zwlr.LayerSurfaceV
         .configure => |configure| {
             surface.ackConfigure(configure.serial);
             if (self.backend) |backend| {
-                backend.scaling.setSize(backend, @intCast(configure.width), @intCast(configure.height));
+                const width: i32 = @intCast(@min(configure.width, std.math.maxInt(i32)));
+                const height: i32 = @intCast(@min(configure.height, std.math.maxInt(i32)));
+                backend.scaling.setSize(backend, width, height);
                 backend.commit_pending = true;
             }
             self.configureReceived();

@@ -653,8 +653,7 @@ fn writeWithoutSigpipe(fd: c_int, text: []const u8) usize {
     var mask = linux.sigemptyset();
     linux.sigaddset(&mask, .PIPE);
     var old: linux.sigset_t = undefined;
-    const blocked = linux.sigfillset();
-    const block = linux.sigprocmask(linux.SIG.BLOCK, &blocked, &old);
+    const block = linux.sigprocmask(linux.SIG.BLOCK, &mask, &old);
     if (linux.errno(block) != .SUCCESS) return block;
     defer _ = linux.sigprocmask(linux.SIG.SETMASK, &old, null);
     var pending = linux.sigemptyset();

@@ -307,11 +307,22 @@ fn reserveWidget(entry: *dvui.TextEntryWidget, needed: usize) !void {
     switch (entry.init_opts.text) {
         .buffer => return error.CapacityExceeded,
         .buffer_dynamic => |backing| {
-            backing.backing.* = try backing.allocator.realloc(backing.backing.*, needed);
-            entry.text = backing.backing.*;
+            const old = backing.backing.*;
+            const next = try backing.allocator.alloc(u8, needed);
+            @memcpy(next[0..entry.len], old[0..entry.len]);
+            if (old.len != 0) owned_text.wipeFree(backing.allocator, old);
+            backing.backing.* = next;
+            entry.text = next;
         },
         .array_list => |backing| {
-            try backing.backing.ensureTotalCapacity(backing.allocator, needed);
+            if (backing.backing.capacity < needed) {
+                const next = try backing.allocator.alloc(u8, needed);
+                const old = backing.backing.allocatedSlice();
+                @memcpy(next[0..entry.len], old[0..entry.len]);
+                if (old.len != 0) owned_text.wipeFree(backing.allocator, old);
+                backing.backing.items.ptr = next.ptr;
+                backing.backing.capacity = next.len;
+            }
             entry.text = backing.backing.items.ptr[0..@min(backing.limit, backing.backing.capacity)];
         },
         .internal => {

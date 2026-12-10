@@ -76,7 +76,7 @@ pub fn build(b: *std.Build) void {
         platform.addImport("xkb", xkb);
         platform.addImport("gl", gl);
         if (backend == .wayland) {
-            inline for (.{ "xkbcommon", "wayland-egl", "EGL", "GL" }) |library| platform.linkSystemLibrary(library, dynamic_link);
+            inline for (.{ "xkbcommon", "wayland-egl", "EGL", "GLESv2" }) |library| platform.linkSystemLibrary(library, dynamic_link);
             dvui.addImport("backend", platform);
             @import("patches/dvui_opengl_blend_patch.zig").apply(b, upstream, dvui) catch |err|
                 std.debug.panic("DVUI OpenGL patch failed: {s}", .{@errorName(err)});

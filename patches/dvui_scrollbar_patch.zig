@@ -17,7 +17,7 @@ pub fn apply(b: *std.Build, dep: *std.Build.Dependency, dvui: *std.Build.Module)
 }
 
 pub fn patchSource(gpa: Allocator, source: []const u8) ![]u8 {
-    if (std.mem.indexOf(u8, source, marker_name) != null) return error.AlreadyPatched;
+    if (std.mem.find(u8, source, marker_name) != null) return error.AlreadyPatched;
     var patched = try gpa.dupe(u8, source);
     errdefer gpa.free(patched);
     try replaceOne(gpa, &patched, "vbar_grab: ?ScrollBarWidget.Grab = null,", "vbar_grab: ?ScrollBarWidget.Grab = null,\nvbar_id: ?dvui.Id = null,");
@@ -34,8 +34,8 @@ pub fn patchSource(gpa: Allocator, source: []const u8) ![]u8 {
 }
 
 fn replaceOne(gpa: Allocator, source: *[]u8, anchor: []const u8, replacement: []const u8) !void {
-    const offset = std.mem.indexOf(u8, source.*, anchor) orelse return error.SourceDrift;
-    if (std.mem.indexOf(u8, source.*[offset + anchor.len ..], anchor) != null) return error.SourceDrift;
+    const offset = std.mem.find(u8, source.*, anchor) orelse return error.SourceDrift;
+    if (std.mem.find(u8, source.*[offset + anchor.len ..], anchor) != null) return error.SourceDrift;
     const updated = try std.mem.concat(gpa, u8, &.{ source.*[0..offset], replacement, source.*[offset + anchor.len ..] });
     gpa.free(source.*);
     source.* = updated;
