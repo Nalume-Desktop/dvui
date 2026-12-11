@@ -295,6 +295,7 @@ pub const State = struct {
     const OutputProxy = struct { identity: OutputIdentity, handle: *wl.Output };
 
     gpa: std.mem.Allocator,
+    io: std.Io,
     display: *wl.Display,
     registry: *wl.Registry,
     stopping: bool = false,
@@ -308,11 +309,11 @@ pub const State = struct {
     /// Sticky latch: parent must call check() after every display dispatch.
     oom: bool = false,
 
-    pub fn init(gpa: std.mem.Allocator, display: *wl.Display) !*State {
+    pub fn init(gpa: std.mem.Allocator, io: std.Io, display: *wl.Display) !*State {
         const registry = try display.getRegistry();
         errdefer registry.destroy();
         const self = try gpa.create(State);
-        self.* = .{ .gpa = gpa, .display = display, .registry = registry, .reducer = Reducer.init(gpa) };
+        self.* = .{ .gpa = gpa, .io = io, .display = display, .registry = registry, .reducer = Reducer.init(gpa) };
         errdefer {
             self.release();
             gpa.destroy(self);
@@ -443,10 +444,9 @@ pub const State = struct {
         self.stopping = false;
     }
 
-    fn nowNs() ?u64 {
-        var ts: std.c.timespec = undefined;
-        if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return null;
-        return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    fn nowNs(self: *const State) u64 {
+        const ns = std.Io.Clock.awake.now(self.io).nanoseconds;
+        return if (ns < 0) 0 else @intCast(ns);
     }
 
     fn drainManager(self: *State) void {
@@ -454,15 +454,10 @@ pub const State = struct {
         // and destroy each announced child, rather than orphaning queued child proxies.
         // Bound the wait so a stalled compositor cannot hang teardown indefinitely.
         if (self.manager == null) return;
-        const start = nowNs() orelse {
-            if (self.manager) |manager| manager.destroy();
-            self.manager = null;
-            self.stopping = false;
-            return;
-        };
+        const start = self.nowNs();
         const deadline = start +| drain_timeout_ns;
         while (self.manager != null) {
-            const now = nowNs() orelse deadline;
+            const now = self.nowNs();
             const remaining_ns = deadline -| now;
             if (remaining_ns == 0) {
                 if (self.manager) |manager| manager.destroy();
@@ -472,7 +467,7 @@ pub const State = struct {
             }
             const remaining_ms = remaining_ns / std.time.ns_per_ms + @intFromBool(remaining_ns % std.time.ns_per_ms != 0);
             const timeout_ms: i32 = @intCast(@min(remaining_ms, std.math.maxInt(i32)));
-            event_loop.dispatch(self.display, timeout_ms) catch {
+            event_loop.dispatch(self.io, self.display, timeout_ms) catch {
                 if (self.manager) |manager| manager.destroy();
                 self.manager = null;
                 self.stopping = false;
