@@ -205,10 +205,18 @@ fn keyboardCapabilityLost(backend: anytype) void {
     keyboardFocusLost(backend);
 }
 
+fn syncWindowModifiers(backend: anytype) void {
+    const win = backend.view orelse return;
+    if (@hasField(@TypeOf(win.*), "modifiers")) {
+        win.modifiers = backend.input.mod;
+    }
+}
+
 fn keyboardFocusLost(backend: anytype) void {
     backend.input.keyboard_focused = false;
     backend.input.cancelRepeat();
     backend.input.mod = .none;
+    syncWindowModifiers(backend);
     backend.text_input.keyboardFocusLost(backend);
 }
 
@@ -250,6 +258,7 @@ fn handleKeyboardEvent(event: wl.Keyboard.Event, backend: anytype) void {
             if (backend.input.xkb_state) |state| {
                 _ = state.updateMask(ev.mods_depressed, ev.mods_latched, ev.mods_locked, 0, 0, ev.group);
                 backend.input.updateModifiers();
+                syncWindowModifiers(backend);
             }
         },
     }
